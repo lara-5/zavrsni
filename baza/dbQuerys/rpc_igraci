@@ -1,0 +1,207 @@
+--- DOHVACANJE SVIH ILI PRETRAŽIVANJE FILTRIRANIH IGRACA 
+
+create or replace function dohvati_igrace(p_kljucna_rijec text)
+returns table (
+  id text,
+  ime text,
+  created_at timestamp with time zone
+) as $$
+begin
+  return query
+  select i.id, i.ime, i.created_at
+  from public.igraci i
+  where lower(i.id) like '%' || lower(p_kljucna_rijec) || '%'
+     or lower(i.ime) like '%' || lower(p_kljucna_rijec) || '%'
+  order by i.ime;
+end;
+$$ language plpgsql;
+
+--- DOHVACANJE OSNOVNE STATISTIKE IGRACA
+
+create function dohvati_osnovnu_statistiku_igraca(p_igrac_id text)
+returns table (
+  poeni_po_utakmici numeric,
+  asistencije_po_utakmici numeric,
+  izgubljene_lopte_po_utakmici numeric,
+  blokade_po_utakmici numeric,
+  postotak_suta_iz_igre numeric,
+  postotak_slobodna_bacanja numeric,
+  postotak_sut_za_3 numeric
+) as $$
+begin
+  return query
+  select
+    -- poeni po utakmici
+    coalesce(
+      round((
+        count(case when vrsta_dogadaja = '3pt pogodak' then 3 end) +
+        count(case when vrsta_dogadaja = '2pt pogodak' then 2 end) +
+        count(case when vrsta_dogadaja = 'FT pogodak' then 1 end)
+      )::numeric / nullif(count(distinct utakmica), 0), 2), 0) 
+      as poeni_po_utakmici,
+
+   -- asistencije po utakmici
+  coalesce(
+    round(
+      count(case when vrsta_dogadaja = 'Asistencija' then 1 end)::numeric /
+      nullif(count(distinct utakmica), 0), 2
+    ), 0
+  ) as asistencije_po_utakmici,
+  
+  -- izgubljene lopte po utakmici
+  coalesce(
+    round(
+      count(case when vrsta_dogadaja = 'Izgubljena lopta' then 1 end)::numeric /
+      nullif(count(distinct utakmica), 0), 2
+    ), 0
+  ) as izgubljene_lopte_po_utakmici,
+  
+  -- blokade po utakmici
+  coalesce(
+    round(
+      count(case when vrsta_dogadaja = 'Blokada' then 1 end)::numeric /
+      nullif(count(distinct utakmica), 0), 2
+    ), 0
+  ) as blokade_po_utakmici,
+
+  -- postotak šuta iz igre
+  coalesce(
+    round((
+      count(case when vrsta_dogadaja in ('2pt pogodak', '3pt pogodak') then 1 end)::numeric /
+      nullif(count(case when vrsta_dogadaja in ('2pt pogodak', '2pt promašaj', '3pt pogodak', '3pt promašaj') then 1 end), 0)
+    ), 2), 0
+  ) as postotak_suta_iz_igre,
+
+-- postotak slobodnih bacanja
+  coalesce(
+    round((
+      count(case when vrsta_dogadaja = 'FT pogodak' then 1 end)::numeric /
+      nullif(count(case when vrsta_dogadaja in ('FT pogodak', 'FT promašaj') then 1 end), 0)
+    ), 2), 0
+  ) as postotak_slobodna_bacanja,
+
+  -- postotak šuta za 3
+  coalesce(
+    round((
+      count(case when vrsta_dogadaja = '3pt pogodak' then 1 end)::numeric /
+      nullif(count(case when vrsta_dogadaja in ('3pt pogodak', '3pt promašaj') then 1 end), 0)
+    ), 2), 0
+  ) as postotak_sut_za_3
+
+from dogadaji
+where igrac = p_igrac_id;
+end;
+$$ language plpgsql;
+
+--- DOHVACANJE NAPREDNE STATISTIKE IGRACA
+
+create function dohvati_naprednu_statistiku_igraca(p_igrac_id text)
+returns table (
+  efektivnost numeric,
+  ts_postotak numeric,
+  postotak_izgubljenih_lopti numeric,
+  iskoristivost numeric
+) as $$
+begin
+  return query
+  select
+    -- efektivnost = (poeni + skokovi + asistencije + blokade) – (promašeni šutevi + promašena slobodna bacanja + izgubljene lopte)
+    coalesce((
+      (3 * count(case when vrsta_dogadaja = '3pt pogodak' then 1 end) +
+       2 * count(case when vrsta_dogadaja = '2pt pogodak' then 1 end) +
+           count(case when vrsta_dogadaja = 'FT pogodak' then 1 end)) + 
+      count(case when vrsta_dogadaja = 'Skok' then 1 end) +
+      count(case when vrsta_dogadaja = 'Asistencija' then 1 end) +
+      count(case when vrsta_dogadaja = 'Blokada' then 1 end) -
+      (
+        count(case when vrsta_dogadaja = '3pt promašaj' then 1 end) +
+        count(case when vrsta_dogadaja = '2pt promašaj' then 1 end) +
+        count(case when vrsta_dogadaja = 'FT promašaj' then 1 end) +
+        count(case when vrsta_dogadaja = 'Izgubljena lopta' then 1 end)
+      )
+    )::numeric, 0) as efektivnost,
+
+    -- true shooting % = poeni / (2 × (pokušaji za 2 + pokušaji za 3 + 0.44 × pokušaji slobodnih bacanja))
+    coalesce(
+      round(
+        (
+          (count(case when vrsta_dogadaja = '3pt pogodak' then 3 end) +
+           count(case when vrsta_dogadaja = '2pt pogodak' then 2 end) +
+           count(case when vrsta_dogadaja = 'FT pogodak' then 1 end)
+          )::numeric /
+          nullif(
+            2 * (
+              count(case when vrsta_dogadaja in ('2pt pogodak', '2pt promašaj') then 1 end) +
+              count(case when vrsta_dogadaja in ('3pt pogodak', '3pt promašaj') then 1 end) +
+              0.44 * count(case when vrsta_dogadaja in ('FT pogodak', 'FT promašaj') then 1 end)
+            ), 0
+          )
+        ), 3
+      ), 0
+    ) as ts_postotak,
+
+    -- postotak izgubljenih lopti = izgubljene / (pokušaji + 0.44 * pokušaji šuta za 2 ili 3 + izgubljene lopte)
+    coalesce(
+      round(
+        (
+          count(case when vrsta_dogadaja = 'Izgubljena lopta' then 1 end)::numeric /
+          nullif(
+            (
+              count(case when vrsta_dogadaja in ('2pt pogodak', '2pt promašaj', '3pt pogodak', '3pt promašaj') then 1 end) +
+              0.44 * count(case when vrsta_dogadaja in ('2pt pogodak', '2pt promašaj', '3pt pogodak', '3pt promašaj') then 1 end) +
+              count(case when vrsta_dogadaja = 'Izgubljena lopta' then 1 end)
+            ), 0
+          )
+        ), 3
+      ), 0
+    ) as postotak_izgubljenih_lopti,
+
+    -- iskoristivost = broj događaja igrača koje igrač završi
+    coalesce(
+      round(
+        (
+          count(case when vrsta_dogadaja in (
+            '2pt pogodak', '2pt promašaj', '3pt pogodak', '3pt promašaj', 'FT pogodak', 'FT promašaj', 'Izgubljena lopta'
+          ) then 1 end)::numeric /
+          nullif(count(*), 0)
+        ), 3
+      ), 0
+    ) as iskoristivost
+
+  from dogadaji
+  where igrac = p_igrac_id;
+end;
+$$ language plpgsql;
+
+--- DOHVACANJE UTAKMICA KOJE JE IGRAC ODIGRAO
+
+create function dohvati_utakmice_igraca(p_igrac_id text)
+returns table (
+  utakmica_id bigint,
+  datum date,
+  lokacija text,
+  domaci_tim text,
+  gostujuci_tim text,
+  domaci_tim_ime text,
+  gostujuci_tim_ime text,
+  rezultat text
+) as $$
+begin
+  return query
+  select 
+    u.id as utakmica_id,
+    u.datum,
+    u.lokacija,
+    u.domaci_tim,
+    u.gostujuci_tim,
+    t1.ime as domaci_tim_ime,
+    t2.ime as gostujuci_tim_ime,
+    u.rezultat
+  from public.dogadaji d
+  join public.utakmice u on u.id = d.utakmica
+  join public.timovi t1 on u.domaci_tim = t1.id
+  join public.timovi t2 on u.gostujuci_tim = t2.id
+  where d.igrac = p_igrac_id
+  group by u.id, t1.ime, t2.ime;
+end;
+$$ language plpgsql;

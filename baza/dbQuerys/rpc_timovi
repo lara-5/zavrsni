@@ -1,0 +1,102 @@
+--- DOHVACANJE SVIH ILI PRETRAŽIVANJE FILTRIRANIH TIMOVA 
+
+create function dohvati_timove(p_kljucna_rijec text)
+returns table (
+  id text,
+  ime text
+) as $$
+begin
+  return query
+  select t.id, t.ime
+  from public.timovi t
+  where lower(t.id) like '%' || lower(p_kljucna_rijec) || '%'
+     or lower(t.ime) like '%' || lower(p_kljucna_rijec) || '%'
+  order by t.ime;
+end;
+$$ language plpgsql;
+
+--- DOHVACANJE STATISTIKE TIMA
+
+create function dohvati_statistiku_tima(p_tim_id text)
+returns table (
+  pobjeda int,
+  poraza int,
+  pp_ostvareno numeric,
+  pp_primljeno numeric
+) as $$
+declare
+  ukupno_utakmica int;
+  suma_ostvarenih int;
+  suma_primljenih int;
+begin
+  -- broj pobjeda
+  select count(*) into pobjeda
+  from public.utakmice
+  where pobijedio = p_tim_id;
+
+  -- broj poraza
+  select count(*) into ukupno_utakmica
+  from public.utakmice
+  where domaci_tim = p_tim_id or gostujuci_tim = p_tim_id;
+
+  poraza := ukupno_utakmica - pobjeda;
+
+  -- prosjek ostvarenih i primljenih poena
+  select
+    coalesce(sum(
+      case
+        when domaci_tim = p_tim_id then (string_to_array(rezultat, ':'))[1]::int
+        when gostujuci_tim = p_tim_id then (string_to_array(rezultat, ':'))[2]::int
+        else 0
+      end), 0),
+    coalesce(sum(
+      case
+        when domaci_tim = p_tim_id then (string_to_array(rezultat, ':'))[2]::int
+        when gostujuci_tim = p_tim_id then (string_to_array(rezultat, ':'))[1]::int
+        else 0
+      end), 0)
+  into suma_ostvarenih, suma_primljenih
+  from public.utakmice
+  where (domaci_tim = p_tim_id or gostujuci_tim = p_tim_id) and rezultat is not null;
+
+  if ukupno_utakmica > 0 then
+    pp_ostvareno := suma_ostvarenih::numeric / ukupno_utakmica;
+    pp_primljeno := suma_primljenih::numeric / ukupno_utakmica;
+  else
+    pp_ostvareno := 0;
+    pp_primljeno := 0;
+  end if;
+
+  return next;
+end;
+$$ language plpgsql;
+
+--- DOHVACANJE UTAKMICA TIMA
+
+create function dohvati_utakmice_tima(p_tim_id text)
+returns table (
+  protivnik text,
+  domaci boolean,
+  rezultat text
+) as $$
+
+begin
+  return query
+  select
+    case
+      when u.domaci_tim = p_tim_id then t_gost.ime
+      else t_dom.ime
+    end as protivnik,
+    (u.domaci_tim = p_tim_id) as domaci,
+    u.rezultat
+  from public.utakmice u
+  join public.timovi t_dom on t_dom.id = u.domaci_tim
+  join public.timovi t_gost on t_gost.id = u.gostujuci_tim
+  where u.domaci_tim = p_tim_id or u.gostujuci_tim = p_tim_id
+  order by u.datum desc;
+end;
+
+$$ language plpgsql;
+
+
+

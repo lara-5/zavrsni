@@ -1,0 +1,56 @@
+CREATE TABLE public.igraci (
+  id text NOT NULL,
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  ime text NOT NULL,
+  CONSTRAINT igraci_pkey PRIMARY KEY (id)
+);
+CREATE TABLE public.timovi (
+  id text NOT NULL,
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  ime text NOT NULL,
+  CONSTRAINT timovi_pkey PRIMARY KEY (id)
+);
+CREATE TABLE public.utakmice (
+  id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  domaci_tim text NOT NULL,
+  gostujuci_tim text NOT NULL,
+  lokacija text NOT NULL,
+  datum date NOT NULL,
+  pobijedio text,
+  rezultat text CHECK (rezultat ~ '^\d+:\d+$'::text),
+  CONSTRAINT utakmice_pkey PRIMARY KEY (id),
+  CONSTRAINT utakmice_pobijedio_fkey FOREIGN KEY (pobijedio) REFERENCES public.timovi(id),
+  CONSTRAINT utakmice_gostujuci_tim_fkey FOREIGN KEY (gostujuci_tim) REFERENCES public.timovi(id),
+  CONSTRAINT utakmice_domaci_tim_fkey FOREIGN KEY (domaci_tim) REFERENCES public.timovi(id)
+);
+CREATE TYPE public.vrste_dogadaja AS ENUM (
+  '3pt promašaj',
+  '3pt pogodak',
+  '2pt promašaj',
+  '2pt pogodak',
+  'FT pogodak',
+  'FT promašaj',
+  'Asistencija',
+  'Blokada',
+  'Faul',
+  'Skok',
+  'Izgubljena lopta'
+);
+CREATE TABLE public.dogadaji (
+  id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  cetvrtina smallint NOT NULL,
+  igrac text NOT NULL,
+  vrsta_dogadaja public.vrste_dogadaja NOT NULL,
+  utakmica bigint NOT NULL,
+  CONSTRAINT dogadaji_pkey PRIMARY KEY (id),
+  CONSTRAINT dogadaji_igrac_fkey FOREIGN KEY (igrac) REFERENCES public.igraci(id),
+  CONSTRAINT dogadaji_utakmica_fkey FOREIGN KEY (utakmica) REFERENCES public.utakmice(id)
+);
+
+-- onemogući RLS
+ALTER TABLE public.igraci DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.timovi DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.utakmice DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.dogadaji DISABLE ROW LEVEL SECURITY;
