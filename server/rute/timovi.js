@@ -2,20 +2,32 @@ const express = require("express");
 const router = express.Router();
 const { supabase } = require("../supabaseClient");
 
-// DOHVACANJE SVIH ILI PRETRAŽIVANJE FILTRIRANIH TIMOVA 
+// DOHVACANJE SVIH ILI PRETRAŽIVANJE FILTRIRANIH TIMOVA
 router.get("/pretraga", async (req, res) => {
-  const kljucnaRijec = req.query.kljucna_rijec;
+  const kljucnaRijec = req.query.kljucna_rijec || "";
 
   try {
-    const { data: timovi, error } = await supabase
-      .from("timovi")
-      .select("id, ime")
-      .or(`id.ilike.%${kljucnaRijec}%,ime.ilike.%${kljucnaRijec}%`)
-      .order("ime");
+    let sviTimovi = [];
+    let offset = 0;
+    const pageSize = 1000;
 
-    if (error) throw error;
+    while (true) {
+      const { data: timovi, error } = await supabase
+        .from("timovi")
+        .select("id, ime")
+        .or(`id.ilike.%${kljucnaRijec}%,ime.ilike.%${kljucnaRijec}%`)
+        .range(offset, offset + pageSize - 1)
+        .order("id", { ascending: true });
 
-    res.json(timovi);
+      if (error) throw error;
+
+      sviTimovi = sviTimovi.concat(timovi);
+
+      if (timovi.length < pageSize) break;
+      offset += pageSize;
+    }
+
+    res.json(sviTimovi);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Greška prilikom pretrage timova." });
@@ -27,12 +39,25 @@ router.get("/statistika/:tim_id", async (req, res) => {
   const timId = req.params.tim_id;
 
   try {
-    const { data: utakmice, error } = await supabase
-      .from("utakmice")
-      .select("domaci_tim, gostujuci_tim, rezultat, pobijedio")
-      .or(`domaci_tim.eq.${timId},gostujuci_tim.eq.${timId}`);
+    let utakmice = [];
+    let offset = 0;
+    const pageSize = 1000;
 
-    if (error) throw error;
+    while (true) {
+      const { data, error } = await supabase
+        .from("utakmice")
+        .select("domaci_tim, gostujuci_tim, rezultat, pobijedio")
+        .or(`domaci_tim.eq.${timId},gostujuci_tim.eq.${timId}`)
+        .range(offset, offset + pageSize - 1)
+        .order("id", { ascending: true });
+
+      if (error) throw error;
+
+      utakmice = utakmice.concat(data);
+
+      if (data.length < pageSize) break;
+      offset += pageSize;
+    }
 
     let pobjeda = 0;
     let ukupno = 0;
@@ -73,46 +98,59 @@ router.get("/statistika/:tim_id", async (req, res) => {
   }
 });
 
-// DOHVACANJE UTAKMICA TIMA
-router.get("/utakmice/:tim_id", async (req, res) => {
-  const timId = req.params.tim_id;
+// DOHVACANJE UTAKMICA KOJE JE TIM ODIGRAO
+router.get("/utakmice/:timId", async (req, res) => {
+  const { timId } = req.params;
 
   try {
-    const { data: utakmice, error: utakmiceError } = await supabase
-      .from("utakmice")
-      .select("domaci_tim, gostujuci_tim, rezultat, datum")
-      .or(`domaci_tim.eq.${timId},gostujuci_tim.eq.${timId}`)
-      .order("datum", { ascending: false });
+    let utakmice = [];
+    let offset = 0;
+    const pageSize = 1000;
 
-    if (utakmiceError) throw utakmiceError;
+    while (true) {
+      const { data, error } = await supabase
+        .from("utakmice")
+        .select("id, datum, lokacija, domaci_tim, gostujuci_tim, rezultat")
+        .or(`domaci_tim.eq.${timId},gostujuci_tim.eq.${timId}`)
+        .range(offset, offset + pageSize - 1)
+        .order("id", { ascending: true });
 
-    const protivnickiTimoviIds = utakmice.map(u =>
-      u.domaci_tim === timId ? u.gostujuci_tim : u.domaci_tim
-    );
+      if (error) throw error;
+
+      utakmice = utakmice.concat(data);
+
+      if (data.length < pageSize) break;
+      offset += pageSize;
+    }
 
     const { data: timovi, error: timoviError } = await supabase
       .from("timovi")
-      .select("id, ime")
-      .in("id", protivnickiTimoviIds);
+      .select("id, ime");
 
     if (timoviError) throw timoviError;
 
-    const idToIme = Object.fromEntries(timovi.map(t => [t.id, t.ime]));
+    const timoviMap = Object.fromEntries(timovi.map(t => [t.id, t.ime]));
 
-    const rezultat = utakmice.map((u) => {
-      const domaci = u.domaci_tim === timId;
-      const protivnikId = domaci ? u.gostujuci_tim : u.domaci_tim;
-      return {
-        protivnik: idToIme[protivnikId] || "(nepoznat tim)",
-        domaci,
-        rezultat: u.rezultat,
-      };
-    });
+    const rezultat = utakmice.map(u => ({
+      utakmica_id: u.id,
+      datum: u.datum,
+      lokacija: u.lokacija,
+      domaci_tim: u.domaci_tim,
+      gostujuci_tim: u.gostujuci_tim,
+      domaci_tim_ime: timoviMap[u.domaci_tim] || "Nepoznato",
+      gostujuci_tim_ime: timoviMap[u.gostujuci_tim] || "Nepoznato",
+      rezultat: u.rezultat,
+      protivnik: u.domaci_tim === timId
+        ? timoviMap[u.gostujuci_tim] || "Nepoznato"
+        : timoviMap[u.domaci_tim] || "Nepoznato",
+    }));
+
 
     res.json(rezultat);
+
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: "Greška prilikom dohvaćanja utakmica tima." });
+    res.status(500).json({ error: "Greška pri dohvaćanju utakmica tima." });
   }
 });
 

@@ -7,14 +7,29 @@ router.get("/pretraga", async (req, res) => {
   const kljucnaRijec = req.query.kljucna_rijec;
 
   try {
-    const { data: igraci, error } = await supabase
-      .from("igraci")
-      .select("id, ime")
-      .or(`id.ilike.%${kljucnaRijec}%,ime.ilike.%${kljucnaRijec}%`)
-      .order("ime");
+    let sviIgraci = [];
+    let offset = 0;
+    const pageSize = 1000;
 
-    if (error) throw error;
-    res.json(igraci);
+    while (true) {
+      const { data: igraci, error } = await supabase
+        .from("igraci")
+        .select("id, ime")
+        .or(`id.ilike.%${kljucnaRijec}%,ime.ilike.%${kljucnaRijec}%`)
+        .order("ime")
+        .range(offset, offset + pageSize - 1)
+        .order('id', { ascending: true });
+
+      if (error) throw error;
+
+      sviIgraci = sviIgraci.concat(igraci);
+
+      if (igraci.length < pageSize) break;
+
+      offset += pageSize;
+    }
+
+    res.json(sviIgraci);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Greška prilikom pretrage igrača." });
@@ -24,16 +39,36 @@ router.get("/pretraga", async (req, res) => {
 // DOHVACANJE OSNOVNE STATISTIKE IGRACA
 router.get("/osnovna_statistika/:igrac_id", async (req, res) => {
   const { igrac_id } = req.params;
+  const pageSize = 500;
+
+  const { count, error } = await supabase
+    .from("dogadaji")
+    .select("id", { count: "exact", head: true }) // head: true ne vraća podatke, samo count
+    .eq("igrac", igrac_id);
+  console.log(`Broj događaja za igrača ${igrac_id}: ${count}`);
 
   try {
-    const { data: dogadaji, error } = await supabase
-      .from("dogadaji")
-      .select("vrsta_dogadaja, utakmica")
-      .eq("igrac", igrac_id);
+    let allDogadaji = [];
+    let from = 0;
+    let hasMore = true;
 
-    if (error) throw error;
+    while (hasMore) {
+      const { data, error } = await supabase
+        .from("dogadaji")
+        .select("vrsta_dogadaja, utakmica, created_at")
+        .eq("igrac", igrac_id)
+        .order("utakmica", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, from + pageSize - 1);
 
-    if (!dogadaji || dogadaji.length === 0) {
+      if (error) throw error;
+
+      allDogadaji.push(...data);
+      from += pageSize;
+      hasMore = data.length === pageSize; // ako manje od pageSize, došli smo do kraja
+    }
+
+    if (!allDogadaji.length) {
       return res.json({
         poeni_po_utakmici: 0,
         asistencije_po_utakmici: 0,
@@ -42,17 +77,20 @@ router.get("/osnovna_statistika/:igrac_id", async (req, res) => {
         postotak_suta_iz_igre: 0,
         postotak_slobodna_bacanja: 0,
         postotak_sut_za_3: 0,
-      });}
+      });
+    }
+    console.log(allDogadaji.length);
 
-    const utakmiceSet = new Set(dogadaji.map(d => d.utakmica));
-    const ukupnoUtakmica = utakmiceSet.size || 1; 
+    const utakmiceSet = new Set(
+      allDogadaji
+        .map(d => d.utakmica?.toString().trim())
+        .filter(Boolean)
+    );
+    const ukupnoUtakmica = utakmiceSet.size || 1;
 
-    const count = (tipovi) =>
-      dogadaji.filter(d => tipovi.includes(d.vrsta_dogadaja)).length;
+    const count = (tipovi) => allDogadaji.filter(d => tipovi.includes(d.vrsta_dogadaja?.trim())).length;
 
-    const poeni = 3 * count(["3pt pogodak"]) +
-                  2 * count(["2pt pogodak"]) +
-                  count(["FT pogodak"]);
+    const poeni = 3 * count(["3pt pogodak"]) + 2 * count(["2pt pogodak"]) + count(["FT pogodak"]);
     const asistencije = count(["Asistencija"]);
     const izgubljeneLopte = count(["Izgubljena lopta"]);
     const blokade = count(["Blokada"]);
@@ -78,6 +116,7 @@ router.get("/osnovna_statistika/:igrac_id", async (req, res) => {
       postotak_slobodna_bacanja: +postotakSlobodnaBacanja.toFixed(2),
       postotak_sut_za_3: +postotakSutaZa3.toFixed(2),
     });
+
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Greška prilikom dohvaćanja osnovne statistike igrača." });
@@ -87,15 +126,30 @@ router.get("/osnovna_statistika/:igrac_id", async (req, res) => {
 // DOHVACANJE NAPREDNE STATISTIKE IGRACA
 router.get("/napredna_statistika/:igrac_id", async (req, res) => {
   const { igrac_id } = req.params;
+  const pageSize = 500;
 
   try {
-    const { data: dogadaji, error } = await supabase
-      .from("dogadaji")
-      .select("vrsta_dogadaja")
-      .eq("igrac", igrac_id);
+    let allDogadaji = [];
+    let from = 0;
+    let hasMore = true;
 
-    if (error) throw error;
-    if (!dogadaji || dogadaji.length === 0) {
+    while (hasMore) {
+      const { data, error } = await supabase
+        .from("dogadaji")
+        .select("vrsta_dogadaja, utakmica, id")
+        .eq("igrac", igrac_id)
+        .order("utakmica", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, from + pageSize - 1);
+
+      if (error) throw error;
+
+      allDogadaji.push(...data);
+      from += pageSize;
+      hasMore = data.length === pageSize;
+    }
+
+    if (!allDogadaji.length) {
       return res.json({
         efektivnost: 0,
         ts_postotak: 0,
@@ -104,42 +158,35 @@ router.get("/napredna_statistika/:igrac_id", async (req, res) => {
       });
     }
 
-    const count = (tipovi) =>
-      dogadaji.filter(d => tipovi.includes(d.vrsta_dogadaja)).length;
+    // Broj utakmica
+    const utakmiceSet = new Set(allDogadaji.map(d => d.utakmica).filter(Boolean));
+    const ukupnoUtakmica = utakmiceSet.size || 1;
 
-    // efektivnost
-    const poeni = 3 * count(["3pt pogodak"]) +
-                  2 * count(["2pt pogodak"]) +
-                  count(["FT pogodak"]);
+    const count = (tipovi) => allDogadaji.filter(d => tipovi.includes(d.vrsta_dogadaja)).length;
 
+    const poeni = 3 * count(["3pt pogodak"]) + 2 * count(["2pt pogodak"]) + count(["FT pogodak"]);
     const skokovi = count(["Skok"]);
     const asistencije = count(["Asistencija"]);
     const blokade = count(["Blokada"]);
-
     const promašaji = count(["3pt promašaj", "2pt promašaj", "FT promašaj"]);
     const izgubljeneLopte = count(["Izgubljena lopta"]);
 
     const efektivnost = poeni + skokovi + asistencije + blokade - (promašaji + izgubljeneLopte);
 
-    // TS%
-    const poeniUkupno = poeni;
     const pokusaji2 = count(["2pt pogodak", "2pt promašaj"]);
     const pokusaji3 = count(["3pt pogodak", "3pt promašaj"]);
     const pokusajiSlobodna = count(["FT pogodak", "FT promašaj"]);
-
     const tsNazivnik = 2 * (pokusaji2 + pokusaji3 + 0.44 * pokusajiSlobodna);
-    const ts_postotak = tsNazivnik ? poeniUkupno / tsNazivnik : 0;
+    const ts_postotak = tsNazivnik ? poeni / tsNazivnik : 0;
 
-    // postotak izgubljenih lopti
     const ukupniPokusaji = pokusaji2 + pokusaji3;
     const postotak_izgubljenih_lopti = (izgubljeneLopte / (ukupniPokusaji + 0.44 * ukupniPokusaji + izgubljeneLopte)) || 0;
 
-    // iskoristivost
-    const iskoristivost = dogadaji.length
+    const iskoristivost = ukupnoUtakmica
       ? count([
-          "2pt pogodak", "2pt promašaj", "3pt pogodak", "3pt promašaj",
-          "FT pogodak", "FT promašaj", "Izgubljena lopta"
-        ]) / dogadaji.length
+        "2pt pogodak", "2pt promašaj", "3pt pogodak", "3pt promašaj",
+        "FT pogodak", "FT promašaj", "Izgubljena lopta"
+      ]) / allDogadaji.length
       : 0;
 
     res.json({
@@ -159,56 +206,76 @@ router.get("/napredna_statistika/:igrac_id", async (req, res) => {
 router.get('/utakmice/:igracId', async (req, res) => {
   const { igracId } = req.params;
 
-  const { data: dogadaji, error: dogadajiError } = await supabase
-    .from('dogadaji')
-    .select('utakmica')
-    .eq('igrac', igracId);
+  try {
+    let dogadaji = [];
+    let offset = 0;
+    const pageSize = 1000;
 
-  if (dogadajiError) {
-    console.error(dogadajiError);
-    return res.status(500).json({ error: 'Greška pri dohvaćanju događaja.' });
+    while (true) {
+      const { data, error } = await supabase
+        .from('dogadaji')
+        .select('utakmica')
+        .eq('igrac', igracId)
+        .range(offset, offset + pageSize - 1)
+        .order('id', { ascending: true });
+
+      if (error) throw error;
+
+      dogadaji = dogadaji.concat(data);
+
+      if (data.length < pageSize) break;
+      offset += pageSize;
+    }
+
+    const utakmicaIds = [...new Set(dogadaji.map(d => d.utakmica))];
+
+    if (!utakmicaIds.length) return res.json([]);
+
+    let utakmice = [];
+    offset = 0;
+    while (true) {
+      const { data, error } = await supabase
+        .from('utakmice')
+        .select('id, datum, lokacija, domaci_tim, gostujuci_tim, rezultat')
+        .in('id', utakmicaIds)
+        .range(offset, offset + pageSize - 1)
+        .order('id', { ascending: true });
+
+      if (error) throw error;
+
+      utakmice = utakmice.concat(data);
+
+      if (data.length < pageSize) break;
+      offset += pageSize;
+    }
+
+    const { data: timovi, error: timoviError } = await supabase
+      .from('timovi')
+      .select('id, ime');
+
+    if (timoviError) throw timoviError;
+
+    const timoviMap = Object.fromEntries(timovi.map(t => [t.id, t.ime]));
+
+    const rezultat = utakmice.map(u => ({
+      utakmica_id: u.id,
+      datum: u.datum,
+      lokacija: u.lokacija,
+      domaci_tim: u.domaci_tim,
+      gostujuci_tim: u.gostujuci_tim,
+      domaci_tim_ime: timoviMap[u.domaci_tim] || 'Nepoznato',
+      gostujuci_tim_ime: timoviMap[u.gostujuci_tim] || 'Nepoznato',
+      rezultat: u.rezultat
+    }));
+
+    res.json(rezultat);
+
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Greška pri dohvaćanju utakmica igrača.' });
   }
-
-  const utakmicaIds = [...new Set(dogadaji.map((d) => d.utakmica))];
-
-  if (utakmicaIds.length === 0) {
-    return res.json([]); 
-  }
-
-  const { data: utakmice, error: utakmiceError } = await supabase
-    .from('utakmice')
-    .select('id, datum, lokacija, domaci_tim, gostujuci_tim, rezultat')
-    .in('id', utakmicaIds);
-
-  if (utakmiceError) {
-    console.error(utakmiceError);
-    return res.status(500).json({ error: 'Greška pri dohvaćanju utakmica.' });
-  }
-
-  const { data: timovi, error: timoviError } = await supabase
-    .from('timovi')
-    .select('id, ime');
-
-  if (timoviError) {
-    console.error(timoviError);
-    return res.status(500).json({ error: 'Greška pri dohvaćanju timova.' });
-  }
-
-  const timoviMap = Object.fromEntries(timovi.map((t) => [t.id, t.ime]));
-
-  const rezultat = utakmice.map((u) => ({
-    utakmica_id: u.id,
-    datum: u.datum,
-    lokacija: u.lokacija,
-    domaci_tim: u.domaci_tim,
-    gostujuci_tim: u.gostujuci_tim,
-    domaci_tim_ime: timoviMap[u.domaci_tim] || 'Nepoznato',
-    gostujuci_tim_ime: timoviMap[u.gostujuci_tim] || 'Nepoznato',
-    rezultat: u.rezultat
-  }));
-
-  res.json(rezultat);
 });
+
 
 module.exports = router;
 
