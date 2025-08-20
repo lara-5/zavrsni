@@ -132,7 +132,7 @@ router.get("/utakmice/:timId", async (req, res) => {
     const timoviMap = Object.fromEntries(timovi.map(t => [t.id, t.ime]));
 
     const rezultat = utakmice.map(u => ({
-      domaci_tim_ime: timoviMap[u.domaci_tim] || "Nepoznato",
+      domaci: timoviMap[u.domaci_tim] || "Nepoznato",
       rezultat: u.rezultat,
       protivnik: u.domaci_tim === timId
         ? timoviMap[u.gostujuci_tim] || "Nepoznato"
