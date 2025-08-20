@@ -65,7 +65,7 @@ export const downloadCSV = () => {
       rows.push([
         "scalability",
         m.rpc.name || m.rest.name || "",
-        "", "", "", "", "", "", "",
+        "", "", "", "", "", "", "", "",
         m.rpc.minLatency || "",
         m.rpc.maxLatency || "",
         m.rpc.avgLatency || "",
