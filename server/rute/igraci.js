@@ -236,7 +236,7 @@ router.get('/utakmice/:igracId', async (req, res) => {
     while (true) {
       const { data, error } = await supabase
         .from('utakmice')
-        .select('domaci_tim, gostujuci_tim, rezultat')
+        .select('id, datum, lokacija, domaci_tim, gostujuci_tim, rezultat')
         .in('id', utakmicaIds)
         .range(offset, offset + pageSize - 1)
         .order('id', { ascending: true });
@@ -267,6 +267,7 @@ router.get('/utakmice/:igracId', async (req, res) => {
       gostujuci_tim_ime: timoviMap[u.gostujuci_tim] || 'Nepoznato',
       rezultat: u.rezultat
     }));
+    console.log(rezultat);
 
     res.json(rezultat);
 
